@@ -3,6 +3,7 @@
 #include "mock_printer.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 using std::nullopt;
 using namespace connect_client;
@@ -28,6 +29,10 @@ TEST_CASE("connect::Params CRC", "[connect]") {
         params.chamber_info.fan_pwm_target = 50;
     }
 
+    SECTION("chamber fan_pwm") {
+        params.chamber_info.fan_pwm = 50;
+    }
+
     SECTION("chamber filtration fan presence") {
         params.chamber_info.has_filtration_fan = true;
     }
@@ -40,8 +45,66 @@ TEST_CASE("connect::Params CRC", "[connect]") {
         params.chamber_info.filtration_fan_pwm_target = 50;
     }
 
+    SECTION("chamber filtration_fan_pwm") {
+        params.chamber_info.filtration_fan_pwm = 50;
+    }
+
     SECTION("chamber led_intensity") {
         params.chamber_info.led_intensity = 100;
+    }
+
+    REQUIRE(base_crc != params.telemetry_fingerprint(true));
+}
+
+TEST_CASE("connect::Params CRC - chamber fan PWM precision", "[connect]") {
+    Printer::Params params(nullopt);
+    auto &chamber = params.chamber_info;
+    chamber.has_filtration_fan = true;
+
+    // The fans are given the same target and PWM, so the PWM of either one can be bumped
+    const auto set_both = [&](int8_t target, uint8_t pwm) {
+        chamber.fan_pwm_target = chamber.filtration_fan_pwm_target = target;
+        chamber.fan_pwm = chamber.filtration_fan_pwm = pwm;
+    };
+    const bool bump_filtration_fan = GENERATE(false, true);
+    const auto bump = [&](uint8_t pwm) {
+        (bump_filtration_fan ? chamber.filtration_fan_pwm : chamber.fan_pwm) = pwm;
+    };
+
+    SECTION("manual control reports every change") {
+        set_both(50, 50);
+        const uint32_t base_crc = params.telemetry_fingerprint(true);
+        bump(51);
+        REQUIRE(base_crc != params.telemetry_fingerprint(true));
+    }
+
+    SECTION("automatic control ignores changes within a 5% step") {
+        set_both(Printer::ChamberInfo::fan_pwm_target_unset, 50);
+        const uint32_t base_crc = params.telemetry_fingerprint(true);
+        bump(54);
+        REQUIRE(base_crc == params.telemetry_fingerprint(true));
+    }
+
+    SECTION("automatic control reports a change across a 5% step") {
+        set_both(Printer::ChamberInfo::fan_pwm_target_unset, 54);
+        const uint32_t base_crc = params.telemetry_fingerprint(true);
+        bump(55);
+        REQUIRE(base_crc != params.telemetry_fingerprint(true));
+    }
+}
+
+TEST_CASE("connect::Params CRC - tool fans", "[connect]") {
+    Printer::Params params(nullopt);
+    params.physical_tool_mask = 1;
+    auto &tool = params.physical_tools[PhysicalToolIndex::from_raw(0)];
+    uint32_t base_crc = params.telemetry_fingerprint(true);
+
+    SECTION("print_fan_pwm") {
+        tool.print_fan_pwm = 50;
+    }
+
+    SECTION("heatbreak_fan_pwm") {
+        tool.heatbreak_fan_pwm = 50;
     }
 
     REQUIRE(base_crc != params.telemetry_fingerprint(true));
